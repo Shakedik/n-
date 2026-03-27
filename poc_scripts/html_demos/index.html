@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<!--
+  Browser-Level Security Demo Index
+  ─────────────────────────────────
+  Open this page and click through to each demo.
+  Each demo makes live requests to http://localhost:8000.
+  Start the backend first: uvicorn app.main:app --reload (from backend/)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Yeshiva Management — Browser Security Demos</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+    header { background: #1e3a5f; padding: 2rem; border-bottom: 3px solid #90cdf4; }
+    header h1 { font-size: 1.6rem; color: #fff; }
+    header p  { color: #90cdf4; font-size: 0.9rem; margin-top: 0.5rem; }
+
+    .container { max-width: 800px; margin: 2rem auto; padding: 0 1.5rem; }
+
+    .prereq { background: #1a2232; border: 1px solid #2b6cb0; border-radius: 8px; padding: 1rem 1.5rem; margin-bottom: 2rem; }
+    .prereq h2 { color: #90cdf4; font-size: 0.9rem; margin-bottom: 0.5rem; }
+    .prereq code { background: #2d3748; padding: 0.2rem 0.5rem; border-radius: 4px; font-family: monospace; font-size: 0.85rem; }
+
+    .demos { display: grid; gap: 1rem; }
+    .demo-card { background: #1a202c; border: 1px solid #2d3748; border-radius: 10px; padding: 1.25rem 1.5rem; text-decoration: none; color: inherit; display: block; transition: border-color 0.15s; }
+    .demo-card:hover { border-color: #90cdf4; }
+    .demo-card .top { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
+    .badge-sev { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 4px; font-size: 0.72rem; font-weight: bold; }
+    .high   { background: #744210; color: #f6e05e; }
+    .medium { background: #2d3748; color: #a0aec0; }
+    .demo-card h3 { font-size: 1rem; color: #e2e8f0; }
+    .demo-card p  { font-size: 0.83rem; color: #a0aec0; line-height: 1.5; }
+    .demo-card .sec-id { font-family: monospace; font-size: 0.78rem; color: #90cdf4; }
+
+    .arrow { color: #4a5568; margin-left: auto; font-size: 1.2rem; }
+    .status-indicator { width: 8px; height: 8px; border-radius: 50%; background: #4a5568; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Yeshiva Management System</h1>
+  <p>Browser-Level Security Demonstrations — HTML PoC Files</p>
+</header>
+
+<div class="container">
+
+  <div class="prereq">
+    <h2>Prerequisites</h2>
+    <p style="font-size:0.85rem; color:#a0aec0; line-height:1.8;">
+      Start the backend before opening any demo:<br>
+      <code>cd backend && uvicorn app.main:app --reload</code><br>
+      Server must be running on <code>http://localhost:8000</code>
+    </p>
+  </div>
+
+  <div class="demos">
+
+    <a class="demo-card" href="sec014_xss_photo_url.html">
+      <div class="top">
+        <span class="badge-sev high">High</span>
+        <span class="sec-id">SEC-014</span>
+        <span class="arrow">→</span>
+      </div>
+      <h3>XSS via Stored photo_url</h3>
+      <p>Simulates a stored <code>javascript:</code> URL rendered in a profile card.
+         Live PATCH request tests whether the server rejects malicious photo_url values.
+         Payloads: javascript:, data:, private-IP SSRF.</p>
+    </a>
+
+    <a class="demo-card" href="sec018_security_headers.html">
+      <div class="top">
+        <span class="badge-sev medium">Medium</span>
+        <span class="sec-id">SEC-018</span>
+        <span class="arrow">→</span>
+      </div>
+      <h3>Missing OWASP Security Headers</h3>
+      <p>Audits all 5 required OWASP security headers via a live fetch to <code>/api/health</code>.
+         Attempts to embed <code>localhost:8000</code> in an iframe to demonstrate clickjacking
+         protection (X-Frame-Options: DENY).</p>
+    </a>
+
+    <a class="demo-card" href="sec019_api_docs_exposed.html">
+      <div class="top">
+        <span class="badge-sev medium">Medium</span>
+        <span class="sec-id">SEC-019</span>
+        <span class="arrow">→</span>
+      </div>
+      <h3>API Documentation Exposed in Production</h3>
+      <p>Checks whether <code>/api/docs</code>, <code>/api/redoc</code>, and
+         <code>/api/openapi.json</code> return 200 or 404.
+         Embeds Swagger UI in an iframe — if visible, an attacker can enumerate the entire API
+         without credentials.</p>
+    </a>
+
+    <a class="demo-card" href="sec023_cors_wildcard.html">
+      <div class="top">
+        <span class="badge-sev high">High</span>
+        <span class="sec-id">SEC-023</span>
+        <span class="arrow">→</span>
+      </div>
+      <h3>CORS Wildcard</h3>
+      <p>Simulates a malicious third-party website making cross-origin credentialed fetch()
+         requests to the API.  Tests whether the browser blocks or allows the response read.
+         Also sends an OPTIONS preflight to inspect the CORS headers directly.</p>
+    </a>
+
+  </div>
+
+  <p style="color:#4a5568; font-size:0.78rem; text-align:center; margin-top:2rem;">
+    For server-side attacks (JWT forgery, brute-force, IDOR, etc.) run the Python PoC scripts:<br>
+    <code style="color:#718096;">python docs/poc_scripts/run_all.py</code>
+  </p>
+
+</div>
+</body>
+</html>

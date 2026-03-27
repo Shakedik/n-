@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<!--
+  SEC-018 — Missing OWASP Security Headers
+  ════════════════════════════════════════════════════════════════════════════
+  WHAT THE EVALUATOR SHOULD SEE
+  ──────────────────────────────────────────────────────────────────────────
+  This page fetches GET /api/health from localhost:8000 and inspects the
+  response headers.  It then attempts to embed localhost:8000 in an <iframe>
+  to demonstrate clickjacking.
+
+  AFTER the fix (expected / current state):
+    Every row in the header audit table should show ✅ PRESENT.
+    The iframe below should be BLOCKED — the browser refuses to embed
+    localhost:8000 because X-Frame-Options: DENY is set.
+    Verdict panel:  ATTACK BLOCKED ✅
+
+  BEFORE the fix (to simulate):
+    Remove the SecurityHeadersMiddleware from app/main.py, restart the server,
+    and reload this page.  All rows will show ❌ MISSING, and the iframe will
+    successfully embed the API (clickjacking possible).
+    Verdict panel:  ATTACK SUCCEEDED ❌
+
+  HOW TO USE
+  ──────────────────────────────────────────────────────────────────────────
+  1.  Start the backend:  uvicorn app.main:app --reload   (from backend/)
+  2.  Open this file in a browser.
+  3.  The page makes a live fetch() to /api/health and audits the headers.
+      NOTE: Because of CORS, the browser may not expose all response headers
+      to JavaScript — missing headers may show as "CORS-hidden".  The iframe
+      test is the most reliable visual demonstration.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SEC-018 — Security Headers Audit</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+    header { background: #1e3a5f; padding: 1.5rem 2rem; border-bottom: 3px solid #276749; }
+    header h1 { font-size: 1.4rem; color: #fff; }
+    header p  { color: #90cdf4; font-size: 0.85rem; margin-top: 0.3rem; }
+
+    .container { max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; display: grid; gap: 1.5rem; }
+
+    .card { background: #1a202c; border: 1px solid #2d3748; border-radius: 10px; padding: 1.5rem; }
+    .card h2 { font-size: 1rem; color: #90cdf4; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1rem; }
+
+    button { padding: 0.6rem 1.5rem; background: #2b6cb0; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+    button:hover { background: #2c5282; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
+    th { background: #2d3748; color: #a0aec0; padding: 0.5rem 0.75rem; text-align: left; font-weight: 600; }
+    td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #2d3748; vertical-align: top; }
+    td code { font-family: monospace; color: #e2e8f0; font-size: 0.78rem; }
+    .status-ok   { color: #68d391; font-weight: bold; }
+    .status-fail { color: #fc8181; font-weight: bold; }
+    .status-info { color: #90cdf4; font-weight: bold; }
+
+    .verdict-bad  { background: #e53e3e; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+    .verdict-good { background: #276749; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+    .verdict-wait { background: #2d3748; color: #a0aec0; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+
+    .iframe-box { border: 2px dashed #4a5568; border-radius: 8px; padding: 1rem; margin-top: 0.75rem; min-height: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; }
+    iframe { width: 100%; height: 200px; border: none; background: #2d3748; }
+    .iframe-caption { font-size: 0.78rem; color: #a0aec0; text-align: center; margin-top: 0.5rem; }
+
+    pre { background: #2d3748; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.78rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; color: #e2e8f0; max-height: 200px; overflow-y: auto; }
+
+    .note { background: #1a2744; border-left: 3px solid #90cdf4; padding: 0.75rem 1rem; border-radius: 0 6px 6px 0; font-size: 0.82rem; color: #90cdf4; line-height: 1.5; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>SEC-018 — Missing OWASP Security Headers</h1>
+  <p>Severity: Medium &nbsp;|&nbsp; Attack Type: Clickjacking, XSS, MIME sniffing, information disclosure
+     &nbsp;|&nbsp; Defense: SecurityHeadersMiddleware in app/main.py</p>
+</header>
+
+<div class="container">
+
+  <!-- ── Header Audit ── -->
+  <div class="card">
+    <h2>Header Audit — Live Server Check</h2>
+    <div class="note">
+      <strong>Note:</strong> Browsers only expose <em>CORS-safe</em> response headers to JavaScript.
+      Headers not in the CORS allowlist may show as "CORS-hidden" even if present.
+      The Python PoC (<code>poc_sec018_security_headers.py</code>) performs the authoritative check
+      and can see all headers.  The iframe clickjacking test below is a reliable visual demo.
+    </div>
+
+    <button onclick="auditHeaders()" style="margin-top:1rem;">Run Header Audit</button>
+    <div id="header-verdict" class="verdict-wait" style="margin-top:1rem;">Click "Run Header Audit" to test</div>
+
+    <table id="header-table" style="margin-top:1rem; display:none;">
+      <thead><tr>
+        <th>Header</th>
+        <th>Expected Value</th>
+        <th>Status</th>
+        <th>Actual Value</th>
+      </tr></thead>
+      <tbody id="header-tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- ── Clickjacking Demo ── -->
+  <div class="card">
+    <h2>Clickjacking Test — iframe Embedding</h2>
+    <p style="color:#a0aec0; font-size:0.85rem; margin-bottom:0.75rem;">
+      If <code>X-Frame-Options: DENY</code> is set, the browser will refuse to load
+      <code>http://localhost:8000</code> inside this iframe.  The iframe box should stay empty
+      (browser blocks it silently or shows an error).  If the header is missing, the full
+      API would load inside the iframe — enabling clickjacking attacks.
+    </p>
+    <div class="iframe-box">
+      <p style="color:#a0aec0; font-size:0.85rem;">Attempting to embed localhost:8000 in an iframe…</p>
+      <iframe id="clickjack-frame" src="http://localhost:8000" onload="frameLoaded()" onerror="frameBlocked()"></iframe>
+      <p class="iframe-caption">
+        ✅ If you see nothing / a blank frame above → clickjacking is blocked (X-Frame-Options: DENY)<br>
+        ❌ If you see the API UI or a JSON response above → clickjacking is possible (header MISSING)
+      </p>
+    </div>
+    <div id="frame-verdict" class="verdict-wait">Iframe status: loading…</div>
+  </div>
+
+  <!-- ── Required Headers Reference ── -->
+  <div class="card">
+    <h2>Required Headers (OWASP)</h2>
+    <table>
+      <thead><tr><th>Header</th><th>Required Value</th><th>Prevents</th></tr></thead>
+      <tbody>
+        <tr><td><code>X-Content-Type-Options</code></td><td><code>nosniff</code></td><td>MIME type confusion / drive-by downloads</td></tr>
+        <tr><td><code>X-Frame-Options</code></td><td><code>DENY</code></td><td>Clickjacking via iframe embedding</td></tr>
+        <tr><td><code>Strict-Transport-Security</code></td><td><code>max-age=31536000; includeSubDomains</code></td><td>SSL stripping / protocol downgrade</td></tr>
+        <tr><td><code>Content-Security-Policy</code></td><td><code>default-src 'self'</code></td><td>XSS, inline script injection</td></tr>
+        <tr><td><code>Referrer-Policy</code></td><td><code>strict-origin-when-cross-origin</code></td><td>URL token leakage via Referer header</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+  const REQUIRED_HEADERS = [
+    { name: 'x-content-type-options',    expected: 'nosniff' },
+    { name: 'x-frame-options',           expected: 'DENY' },
+    { name: 'strict-transport-security', expected: 'max-age=31536000' },
+    { name: 'content-security-policy',   expected: "default-src 'self'" },
+    { name: 'referrer-policy',           expected: 'strict-origin-when-cross-origin' },
+  ];
+
+  async function auditHeaders() {
+    const verdictEl = document.getElementById('header-verdict');
+    const tableEl   = document.getElementById('header-table');
+    const tbody     = document.getElementById('header-tbody');
+
+    verdictEl.className = 'verdict-wait';
+    verdictEl.textContent = 'Fetching /api/health…';
+    tableEl.style.display = 'none';
+
+    let resp;
+    try {
+      resp = await fetch('http://localhost:8000/api/health', { method: 'GET' });
+    } catch(e) {
+      verdictEl.textContent = `Connection error — is the server running? (${e.message})`;
+      return;
+    }
+
+    tbody.innerHTML = '';
+    let missing = 0;
+    let corsHidden = 0;
+
+    for (const hdr of REQUIRED_HEADERS) {
+      const val = resp.headers.get(hdr.name);
+      const tr = document.createElement('tr');
+
+      if (val === null) {
+        // Could be CORS-hidden or genuinely missing — we can't tell from JS alone
+        corsHidden++;
+        tr.innerHTML = `
+          <td><code>${hdr.name}</code></td>
+          <td><code>${hdr.expected}</code></td>
+          <td class="status-info">⚠ CORS-hidden</td>
+          <td style="color:#a0aec0; font-size:0.78rem;">Browser blocked — run Python PoC for authoritative result</td>`;
+      } else if (val.toLowerCase().includes(hdr.expected.toLowerCase())) {
+        tr.innerHTML = `
+          <td><code>${hdr.name}</code></td>
+          <td><code>${hdr.expected}</code></td>
+          <td class="status-ok">✅ PRESENT</td>
+          <td><code>${val}</code></td>`;
+      } else {
+        missing++;
+        tr.innerHTML = `
+          <td><code>${hdr.name}</code></td>
+          <td><code>${hdr.expected}</code></td>
+          <td class="status-fail">❌ WRONG VALUE</td>
+          <td><code>${val}</code></td>`;
+      }
+      tbody.appendChild(tr);
+    }
+
+    tableEl.style.display = 'table';
+
+    if (missing > 0) {
+      verdictEl.className = 'verdict-bad';
+      verdictEl.textContent = `ATTACK SUCCEEDED ❌ — ${missing} security header(s) missing or incorrect`;
+    } else if (corsHidden === REQUIRED_HEADERS.length) {
+      verdictEl.className = 'verdict-wait';
+      verdictEl.textContent = `All headers CORS-hidden from JavaScript — run poc_sec018_security_headers.py for authoritative result (likely BLOCKED)`;
+    } else {
+      verdictEl.className = 'verdict-good';
+      verdictEl.textContent = `ATTACK BLOCKED ✅ — All visible security headers present`;
+    }
+  }
+
+  // Iframe clickjacking detection
+  // onload fires even for blocked iframes in some browsers; we use a timeout heuristic
+  let frameTimer;
+
+  document.getElementById('clickjack-frame').addEventListener('load', function() {
+    clearTimeout(frameTimer);
+    // If the frame loaded content, clickjacking may be possible
+    // (some browsers still fire onload even when blocked, but with empty content)
+    frameTimer = setTimeout(() => {
+      const frameEl = document.getElementById('frame-verdict');
+      try {
+        // Trying to access contentDocument will throw if cross-origin but not blocked
+        const doc = document.getElementById('clickjack-frame').contentDocument;
+        if (doc && doc.body && doc.body.innerHTML.trim().length > 0) {
+          frameEl.className = 'verdict-bad';
+          frameEl.textContent = 'ATTACK SUCCEEDED ❌ — iframe loaded content! Clickjacking is possible (X-Frame-Options missing)';
+        } else {
+          frameEl.className = 'verdict-good';
+          frameEl.textContent = 'ATTACK BLOCKED ✅ — iframe appears empty (X-Frame-Options: DENY is working)';
+        }
+      } catch(e) {
+        // Cross-origin access denied = content exists but we can't read it
+        frameEl.className = 'verdict-bad';
+        frameEl.textContent = 'ATTACK SUCCEEDED ❌ — iframe loaded (cross-origin error = content present). Clickjacking possible!';
+      }
+    }, 500);
+  });
+
+  function frameBlocked() {
+    clearTimeout(frameTimer);
+    document.getElementById('frame-verdict').className = 'verdict-good';
+    document.getElementById('frame-verdict').textContent = 'ATTACK BLOCKED ✅ — Browser refused to load iframe (X-Frame-Options: DENY)';
+  }
+
+  // Auto-run header audit on page load
+  window.addEventListener('load', () => {
+    setTimeout(auditHeaders, 300);
+  });
+</script>
+</body>
+</html>

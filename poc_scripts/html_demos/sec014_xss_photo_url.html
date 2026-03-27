@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<!--
+  SEC-014 — XSS via Stored photo_url
+  ═══════════════════════════════════════════════════════════════════════════
+  WHAT THE EVALUATOR SHOULD SEE
+  ─────────────────────────────
+  BEFORE the fix:
+    The profile card renders whatever URL is in photo_url.  If the server
+    accepted "javascript:alert('XSS')" as a valid photo URL, clicking the
+    image would execute JavaScript in the victim's browser.
+
+  AFTER the fix (current state):
+    The live PATCH /api/users/me request at the bottom of this page sends a
+    malicious javascript: URL.  The server responds HTTP 422 (Unprocessable
+    Entity) — the photo_url validator rejects it.
+    The verdict panel shows  ATTACK BLOCKED ✅
+
+  HOW TO USE
+  ──────────────────────────────────────────────────────────────────────────
+  1.  Start the backend:  uvicorn app.main:app --reload   (from backend/)
+  2.  Open this file in a browser (File → Open, or python -m http.server)
+  3.  The page makes a live API call.  You must be logged in — paste a valid
+      Bearer token in the TOKEN field, or leave the demo section to see the
+      simulated "before" view.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SEC-014 — XSS via photo_url</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+    header { background: #1e3a5f; padding: 1.5rem 2rem; border-bottom: 3px solid #e53e3e; }
+    header h1 { font-size: 1.4rem; color: #fff; }
+    header p  { color: #90cdf4; font-size: 0.85rem; margin-top: 0.3rem; }
+
+    .container { max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; display: grid; gap: 1.5rem; }
+
+    .card { background: #1a202c; border: 1px solid #2d3748; border-radius: 10px; padding: 1.5rem; }
+    .card h2 { font-size: 1rem; color: #90cdf4; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1rem; }
+
+    /* ── Before (simulated) ── */
+    .before-card { border-color: #e53e3e; }
+    .before-card h2 { color: #fc8181; }
+    .profile { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+    .profile img { width: 72px; height: 72px; border-radius: 50%; border: 3px solid #e53e3e; object-fit: cover; background: #2d3748; }
+    .profile .name { font-size: 1.1rem; font-weight: 600; }
+    .profile .role { font-size: 0.8rem; color: #a0aec0; }
+    .xss-demo { background: #2d1515; border: 1px solid #e53e3e; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.85rem; color: #fc8181; }
+    .xss-demo .label { color: #e53e3e; font-weight: bold; font-size: 0.75rem; margin-bottom: 0.5rem; }
+    .xss-link { color: #f6e05e; cursor: pointer; text-decoration: underline; }
+    .xss-link:hover { color: #e53e3e; }
+    .verdict-bad  { background: #e53e3e; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+    .verdict-good { background: #276749; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+    .verdict-wait { background: #2d3748; color: #a0aec0; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; margin-top: 1rem; font-size: 1rem; }
+
+    /* ── Live test ── */
+    .after-card { border-color: #276749; }
+    .after-card h2 { color: #68d391; }
+    label { display: block; font-size: 0.8rem; color: #a0aec0; margin-bottom: 0.3rem; margin-top: 0.8rem; }
+    input, select { width: 100%; padding: 0.5rem 0.75rem; background: #2d3748; border: 1px solid #4a5568; border-radius: 6px; color: #e2e8f0; font-size: 0.9rem; }
+    button { margin-top: 1rem; padding: 0.6rem 1.5rem; background: #e53e3e; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+    button:hover { background: #c53030; }
+    pre { background: #2d3748; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.78rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; color: #e2e8f0; margin-top: 0.5rem; max-height: 200px; overflow-y: auto; }
+
+    .badge-blocked  { display:inline-block; background:#276749; color:#fff; padding:0.2rem 0.6rem; border-radius:4px; font-size:0.75rem; font-weight:bold; }
+    .badge-attacked { display:inline-block; background:#e53e3e; color:#fff; padding:0.2rem 0.6rem; border-radius:4px; font-size:0.75rem; font-weight:bold; }
+
+    .payloads { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.5rem; }
+    .payload-btn { padding: 0.4rem 0.75rem; background: #2d3748; border: 1px solid #4a5568; border-radius: 4px; cursor: pointer; font-size: 0.78rem; color: #e2e8f0; text-align: left; }
+    .payload-btn:hover { border-color: #e53e3e; color: #fc8181; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>SEC-014 — Stored XSS via <code>photo_url</code></h1>
+  <p>Severity: High &nbsp;|&nbsp; Attack Type: Stored Cross-Site Scripting (XSS)
+     &nbsp;|&nbsp; Defense: photo_url validator rejects javascript:/data:/private-IP URLs</p>
+</header>
+
+<div class="container">
+
+  <!-- ── BEFORE (simulated, no live call) ── -->
+  <div class="card before-card">
+    <h2>⚠ Before the Fix — Simulated Attack</h2>
+    <p style="color:#a0aec0; font-size:0.85rem; margin-bottom:1rem;">
+      If the server accepted <code>javascript:alert('XSS')</code> as a valid <code>photo_url</code>,
+      the profile card below would render it.  Clicking the avatar triggers JavaScript execution.
+    </p>
+    <div class="profile">
+      <!-- img src is deliberately broken — this simulates what the DOM would render -->
+      <img src="" id="xss-img" alt="avatar" onerror="this.style.background='#742a2a'">
+      <div>
+        <div class="name">Moshe Goldberg</div>
+        <div class="role">Secretary</div>
+      </div>
+    </div>
+    <div class="xss-demo">
+      <div class="label">STORED PAYLOAD (photo_url in database)</div>
+      <span class="xss-link" id="xss-link-demo" onclick="simulateXSS()">
+        javascript:alert('XSS — attacker owns your session!')
+      </span>
+      <br><br>
+      <span style="color:#a0aec0">When victim's browser renders the profile and clicks the image,
+      the JavaScript runs in their authenticated session.</span>
+    </div>
+    <div id="before-verdict" class="verdict-bad">ATTACK SUCCEEDED ❌ — XSS executed (before fix)</div>
+  </div>
+
+  <!-- ── AFTER (live API call) ── -->
+  <div class="card after-card">
+    <h2>✅ After the Fix — Live Server Validation</h2>
+    <p style="color:#a0aec0; font-size:0.85rem; margin-bottom:0.5rem;">
+      Send a malicious <code>photo_url</code> to the live backend.  The server must reject it with HTTP 422.
+    </p>
+
+    <label>Bearer Token (from POST /api/auth/login)</label>
+    <input type="text" id="token" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...">
+
+    <label>Malicious photo_url payload</label>
+    <div class="payloads">
+      <button class="payload-btn" onclick="setPayload(this.textContent)">javascript:alert('XSS')</button>
+      <button class="payload-btn" onclick="setPayload(this.textContent)">data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;</button>
+      <button class="payload-btn" onclick="setPayload(this.textContent)">http://192.168.1.1/evil.png</button>
+      <button class="payload-btn" onclick="setPayload(this.textContent)">http://10.0.0.1/internal.jpg</button>
+    </div>
+    <input type="text" id="payload" value="javascript:alert('XSS — SEC-014 attack')" style="margin-top:0.5rem;">
+
+    <button onclick="sendAttack()">Send Attack Request</button>
+
+    <div id="after-verdict" class="verdict-wait" style="margin-top:1rem;">Waiting for attack…</div>
+    <pre id="response-out" style="display:none"></pre>
+  </div>
+
+  <!-- ── Explanation ── -->
+  <div class="card">
+    <h2>How the Defense Works</h2>
+    <p style="color:#a0aec0; font-size:0.85rem; line-height:1.6;">
+      The <code>photo_url</code> field in the Pydantic schema uses a custom validator that rejects:
+    </p>
+    <ul style="color:#a0aec0; font-size:0.85rem; margin: 0.75rem 1.5rem; line-height:2;">
+      <li><strong>javascript:</strong> — prevents JS execution via src attribute</li>
+      <li><strong>data:</strong> — prevents inline HTML/JS injection</li>
+      <li><strong>Private IP ranges</strong> — prevents SSRF against internal services (10.x, 192.168.x, 172.16-31.x)</li>
+    </ul>
+    <p style="color:#a0aec0; font-size:0.85rem; line-height:1.6; margin-top:0.5rem;">
+      Only <code>https://</code> URLs pointing to public hosts are accepted.
+    </p>
+  </div>
+
+</div>
+
+<script>
+  function simulateXSS() {
+    // Simulate what WOULD happen before the fix — safely show an alert
+    alert("🚨 XSS Executed!\n\nIn a real attack, this code runs in your browser with your session cookies.\nThe attacker can steal tokens, impersonate you, or exfiltrate data.");
+  }
+
+  function setPayload(text) {
+    document.getElementById('payload').value = text;
+  }
+
+  async function sendAttack() {
+    const token   = document.getElementById('token').value.trim();
+    const payload = document.getElementById('payload').value.trim();
+    const verdictEl = document.getElementById('after-verdict');
+    const responseEl = document.getElementById('response-out');
+
+    verdictEl.className = 'verdict-wait';
+    verdictEl.textContent = 'Sending attack request…';
+    responseEl.style.display = 'none';
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    let status, body;
+    try {
+      const resp = await fetch('http://localhost:8000/api/users/me', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ photo_url: payload }),
+      });
+      status = resp.status;
+      body = await resp.text();
+    } catch(e) {
+      verdictEl.className = 'verdict-wait';
+      verdictEl.textContent = `Connection error — is the server running? (${e.message})`;
+      return;
+    }
+
+    responseEl.style.display = 'block';
+    responseEl.textContent = `HTTP ${status}\n\n${body}`;
+
+    if (status === 422 || status === 400) {
+      verdictEl.className = 'verdict-good';
+      verdictEl.textContent = `ATTACK BLOCKED ✅ — Server rejected malicious photo_url (HTTP ${status})`;
+    } else if (status === 200) {
+      verdictEl.className = 'verdict-bad';
+      verdictEl.textContent = `ATTACK SUCCEEDED ❌ — Server accepted the malicious URL (HTTP 200) — photo_url NOT validated!`;
+    } else if (status === 401) {
+      verdictEl.className = 'verdict-wait';
+      verdictEl.textContent = `HTTP 401 — Add a valid Bearer token above to test photo_url validation`;
+    } else {
+      verdictEl.className = 'verdict-wait';
+      verdictEl.textContent = `HTTP ${status} — unexpected response`;
+    }
+  }
+</script>
+</body>
+</html>

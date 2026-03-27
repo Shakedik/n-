@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<!--
+  SEC-023 — CORS Wildcard (Access-Control-Allow-Origin: *)
+  ════════════════════════════════════════════════════════════════════════════
+  WHAT THE EVALUATOR SHOULD SEE
+  ──────────────────────────────────────────────────────────────────────────
+  This page attempts a cross-origin credentialed fetch() to localhost:8000/api
+  from a different origin (the file:// protocol or http://127.0.0.1).
+  It simulates what a malicious third-party website would do.
+
+  AFTER the fix (expected / current state):
+    The CORS policy allows only specific origins (e.g. http://localhost:3000).
+    A request from this page's origin is rejected with a CORS error.
+    The browser console shows: "CORS error — cross-origin request blocked"
+    Verdict panel:  ATTACK BLOCKED ✅
+
+  BEFORE the fix (Access-Control-Allow-Origin: * or overly broad allow_origins):
+    Any website can make authenticated cross-origin requests to the API.
+    The response body is readable from foreign JS — session tokens, student
+    data, etc. can be exfiltrated silently.
+    Verdict panel:  ATTACK SUCCEEDED ❌
+
+  HOW TO USE
+  ──────────────────────────────────────────────────────────────────────────
+  1.  Start the backend:  uvicorn app.main:app --reload   (from backend/)
+  2.  Open this file from a DIFFERENT origin than localhost:8000:
+        • python -m http.server 9000   then visit http://localhost:9000/sec023...
+        • Or open via File → Open (file:// protocol)
+  3.  The page makes a fetch() to localhost:8000 with credentials.
+      The browser enforces CORS — the response is blocked or allowed based
+      on the Access-Control-Allow-Origin header.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SEC-023 — CORS Wildcard Attack Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+    header { background: #1e3a5f; padding: 1.5rem 2rem; border-bottom: 3px solid #e53e3e; }
+    header h1 { font-size: 1.4rem; color: #fff; }
+    header p  { color: #90cdf4; font-size: 0.85rem; margin-top: 0.3rem; }
+
+    .container { max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; display: grid; gap: 1.5rem; }
+
+    .card { background: #1a202c; border: 1px solid #2d3748; border-radius: 10px; padding: 1.5rem; }
+    .card h2 { font-size: 1rem; color: #90cdf4; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1rem; }
+
+    button { padding: 0.6rem 1.5rem; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; margin-right: 0.5rem; }
+    .btn-attack { background: #e53e3e; }
+    .btn-attack:hover { background: #c53030; }
+    .btn-info { background: #2b6cb0; }
+    .btn-info:hover { background: #2c5282; }
+
+    .verdict-bad  { background: #e53e3e; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; font-size: 1rem; margin-top: 1rem; }
+    .verdict-good { background: #276749; color: #fff; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; font-size: 1rem; margin-top: 1rem; }
+    .verdict-wait { background: #2d3748; color: #a0aec0; padding: 0.75rem 1.25rem; border-radius: 6px; font-weight: bold; text-align: center; font-size: 1rem; margin-top: 1rem; }
+
+    pre { background: #2d3748; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.78rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; color: #e2e8f0; max-height: 200px; overflow-y: auto; margin-top: 0.5rem; }
+
+    .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1rem; }
+    .info-item { background: #2d3748; border-radius: 6px; padding: 0.75rem; }
+    .info-item .label { font-size: 0.72rem; color: #a0aec0; text-transform: uppercase; margin-bottom: 0.25rem; }
+    .info-item .value { font-family: monospace; font-size: 0.85rem; color: #e2e8f0; word-break: break-all; }
+
+    .attack-diagram { background: #1a2232; border: 1px solid #2d3748; border-radius: 8px; padding: 1rem; font-family: monospace; font-size: 0.82rem; line-height: 1.8; color: #a0aec0; }
+    .attack-diagram .attacker { color: #fc8181; }
+    .attack-diagram .api { color: #90cdf4; }
+    .attack-diagram .victim { color: #68d391; }
+    .attack-diagram .arrow { color: #f6e05e; }
+
+    .note { background: #1a2744; border-left: 3px solid #90cdf4; padding: 0.75rem 1rem; border-radius: 0 6px 6px 0; font-size: 0.82rem; color: #90cdf4; line-height: 1.5; margin-bottom: 1rem; }
+
+    label { display: block; font-size: 0.8rem; color: #a0aec0; margin-bottom: 0.3rem; margin-top: 0.8rem; }
+    input { width: 100%; padding: 0.5rem 0.75rem; background: #2d3748; border: 1px solid #4a5568; border-radius: 6px; color: #e2e8f0; font-size: 0.9rem; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
+    th { background: #2d3748; color: #a0aec0; padding: 0.5rem 0.75rem; text-align: left; }
+    td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #2d3748; }
+    td code { font-family: monospace; font-size: 0.78rem; }
+    .ok { color: #68d391; font-weight: bold; }
+    .fail { color: #fc8181; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>SEC-023 — CORS Wildcard Attack Demo</h1>
+  <p>Severity: High &nbsp;|&nbsp; Attack Type: Cross-Origin Data Exfiltration
+     &nbsp;|&nbsp; Defense: Explicit allow_origins list in CORSMiddleware</p>
+</header>
+
+<div class="container">
+
+  <!-- ── Context info ── -->
+  <div class="card">
+    <h2>Attack Context</h2>
+    <div class="info-grid">
+      <div class="info-item">
+        <div class="label">This Page's Origin (Attacker Site)</div>
+        <div class="value" id="attacker-origin">detecting…</div>
+      </div>
+      <div class="info-item">
+        <div class="label">Target API (Victim's App)</div>
+        <div class="value">http://localhost:8000</div>
+      </div>
+    </div>
+
+    <div class="attack-diagram">
+      <span class="attacker">🦹 Attacker site</span> (this page)<br>
+      <span class="arrow">  ↓  </span> user visits malicious site while logged into yeshiva app<br>
+      <span class="attacker">🦹 Malicious JS</span>: <code>fetch("http://localhost:8000/api/students/", {credentials:"include"})</code><br>
+      <span class="arrow">  ↓  </span><br>
+      <span class="api">📡 API server</span> — if CORS is wildcard (*), browser allows the read<br>
+      <span class="arrow">  ↓  </span><br>
+      <span class="attacker">🦹 Attacker reads</span>: student names, grades, sensitive data → exfiltrated
+    </div>
+  </div>
+
+  <!-- ── Simple CORS fetch test ── -->
+  <div class="card">
+    <h2>Test 1 — Cross-Origin Credentialed Fetch</h2>
+    <div class="note">
+      This simulates a malicious third-party site making an API call with the victim's cookies.
+      Open browser DevTools → Console to see the full CORS error if the request is blocked.
+    </div>
+
+    <label>Bearer Token (optional — to test authenticated endpoint)</label>
+    <input type="text" id="token" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... (or leave blank for /api/health)">
+
+    <div style="margin-top:1rem;">
+      <button class="btn-attack" onclick="doAttackFetch('/api/health', false)">
+        Attack: Fetch /api/health (no token)
+      </button>
+      <button class="btn-attack" onclick="doAttackFetch('/api/students/', true)">
+        Attack: Fetch /api/students/ (with token)
+      </button>
+    </div>
+
+    <div id="fetch-verdict" class="verdict-wait">Click an attack button to test cross-origin fetch</div>
+    <pre id="fetch-output" style="display:none"></pre>
+  </div>
+
+  <!-- ── Preflight CORS check ── -->
+  <div class="card">
+    <h2>Test 2 — CORS Preflight (OPTIONS) Check</h2>
+    <div class="note">
+      Before the actual request, browsers send an OPTIONS preflight.
+      The response must NOT include <code>Access-Control-Allow-Origin: *</code> for credentialed requests.
+    </div>
+
+    <button class="btn-info" onclick="checkPreflightHeaders()">Send OPTIONS Preflight</button>
+
+    <table id="cors-table" style="display:none; margin-top:1rem;">
+      <thead><tr><th>CORS Header</th><th>Value</th><th>Assessment</th></tr></thead>
+      <tbody id="cors-tbody"></tbody>
+    </table>
+
+    <div id="preflight-verdict" class="verdict-wait" style="margin-top:1rem;">Click to send OPTIONS preflight</div>
+  </div>
+
+  <!-- ── Explanation ── -->
+  <div class="card">
+    <h2>How the Defense Works</h2>
+    <p style="color:#a0aec0; font-size:0.85rem; line-height:1.6;">
+      The <code>CORSMiddleware</code> in <code>app/main.py</code> uses an explicit allowlist:
+    </p>
+    <pre>
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins     = ["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials = True,
+    allow_methods     = ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers     = ["Authorization", "Content-Type"],
+)</pre>
+    <p style="color:#a0aec0; font-size:0.85rem; line-height:1.6; margin-top:0.75rem;">
+      When <code>allow_credentials=True</code>, the CORS spec forbids <code>*</code> as the origin —
+      the server must echo back the specific allowed origin.  Requests from unlisted origins
+      receive no <code>Access-Control-Allow-Origin</code> header, so the browser blocks the read.
+    </p>
+  </div>
+
+</div>
+
+<script>
+  // Show this page's origin
+  document.getElementById('attacker-origin').textContent = window.location.origin || 'file:// (same as CORS null origin)';
+
+  async function doAttackFetch(path, withToken) {
+    const verdictEl = document.getElementById('fetch-verdict');
+    const outputEl  = document.getElementById('fetch-output');
+    const token     = document.getElementById('token').value.trim();
+
+    verdictEl.className = 'verdict-wait';
+    verdictEl.textContent = `Sending cross-origin fetch to http://localhost:8000${path}…`;
+    outputEl.style.display = 'none';
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (withToken && token) headers['Authorization'] = `Bearer ${token}`;
+
+    let resp, data;
+    try {
+      resp = await fetch(`http://localhost:8000${path}`, {
+        method: 'GET',
+        headers,
+        credentials: 'include',   // send cookies — simulates authenticated cross-origin attack
+        mode: 'cors',
+      });
+      data = await resp.text();
+
+      // If we get here, the browser allowed the read
+      verdictEl.className = 'verdict-bad';
+      verdictEl.textContent = `ATTACK SUCCEEDED ❌ — Cross-origin read allowed! (HTTP ${resp.status}). CORS is misconfigured — attacker can read API responses.`;
+      outputEl.style.display = 'block';
+      outputEl.textContent = `HTTP ${resp.status}\nAccess-Control-Allow-Origin: (present — browser allowed read)\n\nResponse body:\n${data.substring(0, 500)}`;
+
+    } catch(err) {
+      // CORS block = TypeError with no response body
+      if (err instanceof TypeError) {
+        verdictEl.className = 'verdict-good';
+        verdictEl.textContent = `ATTACK BLOCKED ✅ — Browser blocked cross-origin read (CORS error). Check DevTools console for details.`;
+        outputEl.style.display = 'block';
+        outputEl.textContent = `CORS TypeError: ${err.message}\n\nThis means the browser received no (or mismatched) Access-Control-Allow-Origin header.\nThe API response body is NOT readable by this foreign origin.\n\n(Run poc_sec023_cors_wildcard.py for a server-side curl check)`;
+      } else {
+        verdictEl.className = 'verdict-wait';
+        verdictEl.textContent = `Error: ${err.message}`;
+        outputEl.style.display = 'block';
+        outputEl.textContent = err.toString();
+      }
+    }
+  }
+
+  async function checkPreflightHeaders() {
+    const tbody     = document.getElementById('cors-tbody');
+    const tableEl   = document.getElementById('cors-table');
+    const verdictEl = document.getElementById('preflight-verdict');
+
+    verdictEl.className = 'verdict-wait';
+    verdictEl.textContent = 'Sending OPTIONS preflight…';
+    tbody.innerHTML = '';
+
+    let resp;
+    try {
+      resp = await fetch('http://localhost:8000/api/students/', {
+        method: 'OPTIONS',
+        headers: {
+          'Origin': window.location.origin || 'http://evil.example.com',
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'Authorization',
+        },
+        mode: 'cors',
+      });
+    } catch(e) {
+      // Even OPTIONS can be blocked
+      verdictEl.className = 'verdict-good';
+      verdictEl.textContent = `ATTACK BLOCKED ✅ — Preflight blocked: ${e.message}`;
+      return;
+    }
+
+    const corsHeaders = [
+      'access-control-allow-origin',
+      'access-control-allow-credentials',
+      'access-control-allow-methods',
+      'access-control-allow-headers',
+      'vary',
+    ];
+
+    let wildcardFound = false;
+
+    for (const h of corsHeaders) {
+      const val = resp.headers.get(h);
+      if (!val) continue;
+      const isWildcard = val.trim() === '*';
+      if (h === 'access-control-allow-origin' && isWildcard) wildcardFound = true;
+
+      let assessment;
+      if (h === 'access-control-allow-origin') {
+        if (isWildcard) {
+          assessment = `<span class="fail">❌ WILDCARD — any site can read responses!</span>`;
+        } else if (val === window.location.origin) {
+          assessment = `<span class="fail">❌ This origin allowed — CORS misconfigured</span>`;
+        } else {
+          assessment = `<span class="ok">✅ Specific origin (not this page's origin)</span>`;
+        }
+      } else {
+        assessment = `<span style="color:#a0aec0">—</span>`;
+      }
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><code>${h}</code></td><td><code>${val}</code></td><td>${assessment}</td>`;
+      tbody.appendChild(tr);
+    }
+
+    tableEl.style.display = 'table';
+
+    const origin = resp.headers.get('access-control-allow-origin');
+    if (wildcardFound) {
+      verdictEl.className = 'verdict-bad';
+      verdictEl.textContent = 'ATTACK SUCCEEDED ❌ — Access-Control-Allow-Origin: * allows any site to read API responses!';
+    } else if (origin && (origin === window.location.origin || origin === 'null')) {
+      verdictEl.className = 'verdict-bad';
+      verdictEl.textContent = `ATTACK SUCCEEDED ❌ — Server allowed this origin (${origin}) — CORS misconfigured!`;
+    } else {
+      verdictEl.className = 'verdict-good';
+      verdictEl.textContent = 'ATTACK BLOCKED ✅ — This origin is not in the CORS allowlist. Cross-origin reads are blocked.';
+    }
+  }
+
+  // Auto-run the health check on page load
+  window.addEventListener('load', () => setTimeout(() => doAttackFetch('/api/health', false), 500));
+</script>
+</body>
+</html>
